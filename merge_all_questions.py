@@ -13,10 +13,10 @@ class EQQuestionMerger:
     def __init__(self):
         """Initialize the EQ question merger"""
         self.question_files = {
-            'likert': 'eq_likert.jsonl',
-            'forced-choice': 'eq_forced_choice_pairs.jsonl', 
+            'likert': 'eq_likert_questions.jsonl',
+            'forced-choice': 'eq_forced_choice_questions.jsonl', 
             'sjt': 'eq_sjt_questions.jsonl',
-            'behavioral': 'eq_behavioral_questions_extracted.jsonl'
+            'behavioral': 'eq_behavioral_questions.jsonl'
         }
         
         self.output_file = 'eq_assessment_all_questions.csv'
@@ -38,23 +38,39 @@ class EQQuestionMerger:
         questions = []
         
         if not os.path.exists(file_path):
-            print(f"Warning: File {file_path} not found, skipping {question_type} questions")
-            return []
+            # Check for batch files if main file doesn't exist
+            batch_files = []
+            for i in range(1, 10):  # Check for batch_1 through batch_9
+                batch_file = file_path.replace('.jsonl', f'_batch_{i}.jsonl')
+                if os.path.exists(batch_file):
+                    batch_files.append(batch_file)
+            
+            if batch_files:
+                print(f"Main file {file_path} not found, loading from {len(batch_files)} batch files...")
+                for batch_file in batch_files:
+                    batch_questions = self._load_single_jsonl(batch_file, question_type)
+                    questions.extend(batch_questions)
+                    print(f"  Loaded {len(batch_questions)} questions from {batch_file}")
+                return questions
+            else:
+                print(f"Warning: File {file_path} not found, skipping {question_type} questions")
+                return []
         
+        return self._load_single_jsonl(file_path, question_type)
+
+    def _load_single_jsonl(self, file_path: str, question_type: str) -> List[Dict]:
+        """Load questions from a single JSONL file"""
+        questions = []
+        
+        if not os.path.exists(file_path):
+            return []
+            
         try:
             with open(file_path, 'r', encoding='utf-8') as f:
                 content = f.read().strip()
                 
-                # Try to parse as single JSON array first
-                try:
-                    if content.startswith('[') and content.endswith(']'):
-                        data = json.loads(content)
-                        if isinstance(data, list):
-                            questions = data
-                            print(f"Loaded {len(questions)} {question_type} questions from {file_path} (JSON array)")
-                            return questions
-                except json.JSONDecodeError:
-                    pass
+                if not content:  # Skip empty files
+                    return []
                 
                 # Parse line by line for JSONL format
                 lines = content.split('\n')
@@ -63,64 +79,15 @@ class EQQuestionMerger:
                     if not line:  # Skip empty lines
                         continue
                     
-                    # Handle multiple JSON objects on single line (concatenated format)
-                    if line.count('}{') > 0:
-                        # Split concatenated JSON objects using regex to be more precise
-                        import re
-                        
-                        # Find all complete JSON objects in the line
-                        extracted_objects = []
-                        brace_count = 0
-                        current_obj = ""
-                        in_string = False
-                        escape_next = False
-                        
-                        for i, char in enumerate(line):
-                            if escape_next:
-                                escape_next = False
-                                current_obj += char
-                                continue
-                                
-                            if char == '\\':
-                                escape_next = True
-                                current_obj += char
-                                continue
-                            
-                            if char == '"' and not escape_next:
-                                in_string = not in_string
-                            
-                            current_obj += char
-                            
-                            if not in_string:
-                                if char == '{':
-                                    brace_count += 1
-                                elif char == '}':
-                                    brace_count -= 1
-                                    
-                                    # When braces are balanced, we have a complete JSON object
-                                    if brace_count == 0:
-                                        try:
-                                            obj = json.loads(current_obj.strip())
-                                            if obj and 'question_type' in obj:
-                                                extracted_objects.append(obj)
-                                            current_obj = ""
-                                        except json.JSONDecodeError:
-                                            current_obj = ""
-                        
-                        questions.extend(extracted_objects)
-                        if len(extracted_objects) > 0:
-                            print(f"  Extracted {len(extracted_objects)} objects from line {line_num}")
-                        
-                    else:
-                        # Single JSON object per line
-                        try:
-                            question = json.loads(line)
-                            if question:
-                                questions.append(question)
-                        except json.JSONDecodeError as e:
-                            print(f"Warning: Skipping malformed JSON in {file_path} line {line_num}: {str(e)[:50]}...")
+                    try:
+                        question = json.loads(line)
+                        if question:
+                            questions.append(question)
+                    except json.JSONDecodeError as e:
+                        print(f"Warning: Skipping malformed JSON in {file_path} line {line_num}: {str(e)[:50]}...")
             
-            print(f"Loaded {len(questions)} {question_type} questions from {file_path}")
+            if questions:
+                print(f"Loaded {len(questions)} {question_type} questions from {file_path}")
             
         except Exception as e:
             print(f"Error loading {file_path}: {e}")

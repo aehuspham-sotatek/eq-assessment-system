@@ -61,6 +61,14 @@ eq_component: {eq_component}
 eq_framework: {eq_framework}
 key_content: {key_content}
 
+[Constraints]
+When creating these questions, remember to:
+- The contents should be in Vietnamese
+- Make sure that each `eq_component` should have AT LEAST 1 question Likert
+- Make sure your questions are based on the `eq_framework` and `key_content`
+- Make the questions and answers less encouraging for "fake-good" bias / "social desirability" since the test takers can easily choose the option with more positivity for their image
+- Avoid extreme, straightforward, dramatic languages
+
 [Instructions]
 Create paired Likert questions. Generate exactly 3 question pairs (6 questions total).
 
@@ -140,6 +148,15 @@ eq_component: {eq_component}
 eq_framework: {eq_framework}
 key_content: {key_content}
 
+[Constraints]
+When creating these questions, remember to:
+- Frame questions in a third-person or hypothetical perspective to encourage honest responses
+- Make sure that each eq_component should have AT LEAST 1 question SJT
+- Make sure your questions are based on the eq_framework and key_content
+- The contents should be in Vietnamese
+- Do not make the questions and answers encouraging for "fake-good" bias / "social desirability". Make all the answers equally plausible, addressing different level of EQ
+- Make the question more realistic, complex enough, not too simple-minded and too easy for accurate EQ assessment
+
 [Instructions]
 Create SJT questions with hypothetical scenarios. Generate exactly 3 questions.
 
@@ -156,9 +173,9 @@ Create SJT questions with hypothetical scenarios. Generate exactly 3 questions.
     {{
       "eq_quadrant": must be exactly "{eq_quadrant}",
       "eq_component": must be exactly "{eq_component}",
-      "question": "Tình huống: [Hypothetical scenario in third person]. Hãy đánh giá mức độ hiệu quả của các phản ứng sau: A. [Response option A] B. [Response option B] C. [Response option C] (có thể có thêm D nếu cần)",
+      "question": "Tình huống: [Hypothetical scenario in third person].",
       "question_type": must be "sjt",
-      "answer": "Đánh giá từ 1-5 cho mỗi phương án: 1 (Không hiệu quả), 2 (Ít hiệu quả), 3 (Trung bình), 4 (Hiệu quả), 5 (Rất hiệu quả)",
+      "answer": "A. [option A] B. [option B] C. [option C] (có thể có thêm D nếu cần)",
       "answer_key": "Answer: [Most effective option and rating] \\n Explanation: [Explanation of why this approach demonstrates the EQ competency and effectiveness ratings for each option]"
     }}
   ]
@@ -339,8 +356,26 @@ Generate 3 original behavioral questions now:"""
         print(f"Created {len(tasks)} {question_type} generation tasks for ~{target_questions} questions")
         return tasks
 
-    def generate_questions(self, jsonl_file: str, question_type: str, target_questions: int = 50) -> List[Dict]:
-        """Generate questions of specified type"""
+    def save_progress(self, questions: List[Dict], question_type: str, output_dir: str, batch_num: int = None):
+        """Save questions to file - supports both progress and final saves"""
+        if batch_num is not None:
+            output_file = os.path.join(output_dir, f"eq_{question_type.replace('-', '_')}_questions_batch_{batch_num}.jsonl")
+            print(f"💾 Saving batch {batch_num}: {len(questions)} {question_type} questions to {output_file}")
+        else:
+            output_file = os.path.join(output_dir, f"eq_{question_type.replace('-', '_')}_questions.jsonl")
+            print(f"💾 Final save: {len(questions)} {question_type} questions to {output_file}")
+        
+        try:
+            with open(output_file, 'w', encoding='utf-8') as f:
+                for question in questions:
+                    f.write(json.dumps(question, ensure_ascii=False) + '\n')
+            return True
+        except Exception as e:
+            print(f"❌ Error saving {question_type} questions: {e}")
+            return False
+
+    def generate_questions(self, jsonl_file: str, question_type: str, target_questions: int = 50, output_dir: str = ".") -> List[Dict]:
+        """Generate questions of specified type with periodic saving"""
         
         # Load frameworks data
         frameworks_data = self.load_frameworks_data(jsonl_file)
@@ -355,9 +390,11 @@ Generate 3 original behavioral questions now:"""
         
         # Reset results for this generation
         local_results = []
-        local_id_counter = 1
+        save_threshold = 500  # Save every 500 questions
+        batch_counter = 1
         
         print(f"Starting {question_type} generation with {self.max_workers} workers...")
+        print(f"📁 Auto-save enabled: every {save_threshold} questions")
         start_time = time.time()
         
         # Execute tasks in parallel
@@ -374,6 +411,12 @@ Generate 3 original behavioral questions now:"""
                 try:
                     questions = future.result()
                     local_results.extend(questions)
+                    
+                    # Auto-save every 500 questions
+                    if len(local_results) >= save_threshold * batch_counter:
+                        self.save_progress(local_results, question_type, output_dir, batch_counter)
+                        batch_counter += 1
+                        
                 except Exception as e:
                     print(f"Task for {task.get('eq_component', task.get('eq_quadrant', 'Unknown'))[:30]} generated an exception: {e}")
         
@@ -408,21 +451,19 @@ Generate 3 original behavioral questions now:"""
         
         # Generate each question type
         for question_type, target_count in targets.items():
+            if target_count == 0:
+                print(f"\n--- Skipping {question_type.upper()} Questions (target: 0) ---")
+                all_results[question_type] = []
+                continue
+                
             print(f"\n--- Generating {question_type.upper()} Questions ---")
             
-            questions = self.generate_questions(jsonl_file, question_type, target_count)
+            questions = self.generate_questions(jsonl_file, question_type, target_count, output_dir)
             all_results[question_type] = questions
             
-            # Save to individual file
-            output_file = os.path.join(output_dir, f"eq_{question_type.replace('-', '_')}_questions.jsonl")
-            try:
-                with open(output_file, 'w', encoding='utf-8') as f:
-                    for question in questions:
-                        f.write(json.dumps(question, ensure_ascii=False) + '\n')
-                
-                print(f"✅ {len(questions)} {question_type} questions saved to: {output_file}")
-            except Exception as e:
-                print(f"❌ Error saving {question_type} questions: {e}")
+            # Final save to individual file (overwrites batch files)
+            self.save_progress(questions, question_type, output_dir)
+            print(f"✅ {len(questions)} {question_type} questions generated and saved")
         
         # Generate summary
         self._generate_summary(all_results)
@@ -475,10 +516,10 @@ def main():
     output_dir = "."
     
     targets = {
-        'likert': 2000,
-        'forced-choice': 2000, 
-        'sjt': 2000,
-        'behavioral': 2000
+        'likert': 200,
+        # 'forced-choice': 0, 
+        'sjt': 200,
+        # 'behavioral': 0
     }
     
     # Check if input file exists
